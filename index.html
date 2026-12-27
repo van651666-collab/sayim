@@ -22,7 +22,8 @@ ul{list-style:none;padding:0}
 <select id="personel"><option value="">Seçin</option></select>
 <button class="alt" id="tara">Barkod okut</button>
 <div id="kamera"></div>
-<label for="barkod">Barkod</label><input id="barkod" inputmode="numeric">
+<label for="urun">Ürün</label><input id="urun" list="adlar" placeholder="Okutun, listeden seçin veya adını yazın">
+<datalist id="adlar"></datalist>
 <div id="urunadi"></div>
 <label for="adet">Adet</label><input id="adet" type="number" inputmode="numeric" min="0">
 <button id="kaydet">Kaydet</button>
@@ -41,8 +42,9 @@ let sifre = localStorage.getItem("sifre") || prompt("Mağaza şifresi") || "";
 localStorage.setItem("sifre", sifre);
 $("personel").onchange = e => localStorage.setItem("personel", e.target.value);
 const gun = t => new Date(t).toLocaleDateString("tr-TR");
-const urun = kod => veri.urunler.find(u => u.barkod === kod);
-const adi = kod => urun(kod)?.ad || kod;
+const barkodlu = kod => veri.urunler.find(u => u.barkod === kod);
+const adi = k => k.ad || barkodlu(k.barkod)?.ad || k.barkod;
+let okunan = "";
 const mesaj = m => $("durum").textContent = m;
 
 // sunucudaki kayıtlar + henüz gönderilmemiş işlemler
@@ -67,35 +69,39 @@ function ciz() {
   $("personel").replaceChildren(new Option("Seçin", ""), ...veri.personel.map(p => new Option(p, p)));
   $("personel").value = veri.personel.includes(secili) ? secili : "";
   const l = kayitlar();
-  const hedef = veri.urunler.filter(u => u.say).map(u => ({...u, k: l.filter(k => k.barkod === u.barkod)}))
+  const hedef = veri.urunler.filter(u => u.say).map(u => ({...u, k: l.filter(k => adi(k) === u.ad)}))
     .sort((a, b) => (a.k.length > 0) - (b.k.length > 0));
   $("ozet").textContent = "Bugün sayılacaklar: " + hedef.filter(u => u.k.length).length + " / " + hedef.length + " sayıldı";
   $("gorev").replaceChildren(...hedef.map(u => {
     const n = u.k.reduce((t, k) => t + Number(k.adet), 0);
-    const li = satir((u.k.length ? "✓ Sayıldı (" + n + "): " : "✗ Sayılmadı: ") + (u.ad || u.barkod), u.k.length ? "tamam" : "eksik");
-    li.onclick = () => { $("barkod").value = u.barkod; goster(); $("adet").focus(); };
+    const kim = u.k.map(k => k.personel + " " + k.adet).join(", ");
+    const li = satir((u.k.length ? "✓ " : "✗ ") + u.ad + (u.k.length ? ": toplam " + n + " (" + kim + ")" : ""), u.k.length ? "tamam" : "eksik");
+    li.onclick = () => sec(u.ad);
     return li;
   }));
+  $("adlar").replaceChildren(...veri.urunler.map(u => new Option(u.ad)));
   $("liste").replaceChildren(...l.reverse().map(k => {
-    const li = satir(adi(k.barkod) + ": " + k.adet + " adet (" + k.personel + ")");
+    const li = satir(adi(k) + ": " + k.adet + " adet (" + k.personel + ")");
     dugme(li, "Düzelt", () => {
       const a = prompt("Yeni adet", k.adet);
       if (a !== null && a.trim() !== "" && Number(a) >= 0) sirala({islem: "duzelt", id: k.id, adet: a});
     });
-    dugme(li, "Sil", () => { if (confirm(adi(k.barkod) + " kaydı silinsin mi?")) sirala({islem: "sil", id: k.id}); });
+    dugme(li, "Sil", () => { if (confirm(adi(k) + " kaydı silinsin mi?")) sirala({islem: "sil", id: k.id}); });
     return li;
   }));
 }
-function goster() {
-  const kod = $("barkod").value.trim();
-  $("urunadi").textContent = !kod ? "" : urun(kod)?.ad || "Ürün listede yok";
-}
-function uyar(kod) {
-  const once = kayitlar().filter(k => k.barkod === kod);
+function uyar(ad) {
+  const once = kayitlar().filter(k => adi(k) === ad);
   if (once.length) mesaj("Dikkat: bu ürün bugün sayıldı (" + once.map(k => k.personel + " " + k.adet).join(", ") + ")");
   return once.length;
 }
-$("barkod").oninput = goster;
+function sec(ad) {
+  $("urun").value = ad;
+  $("urunadi").textContent = okunan && !barkodlu(okunan) ? "Okutulan barkod bu ürüne tanımlanacak" : "";
+  uyar(ad);
+  $("adet").focus();
+}
+$("urun").oninput = () => $("urunadi").textContent = "";
 
 let tarayici = null;
 async function kapat(){ if(tarayici){ const t = tarayici; tarayici = null; await t.stop(); t.clear(); $("tara").textContent = "Barkod okut"; } }
@@ -106,9 +112,13 @@ $("tara").onclick = async () => {
   try {
     await tarayici.start({facingMode:"environment"}, {fps:10, qrbox:{width:260,height:140}}, async kod => {
       if (!tarayici) return;
-      $("barkod").value = kod; goster(); uyar(kod);
+      okunan = kod;
       navigator.vibrate && navigator.vibrate(100);
-      await kapat(); $("adet").focus();
+      await kapat();
+      const u = barkodlu(kod);
+      if (u) return sec(u.ad);
+      $("urun").value = "";
+      $("urunadi").textContent = "Bu barkod tanımlı değil. Listeden ürüne dokunun veya adını seçin.";
     });
   } catch (e) {
     tarayici = null; $("tara").textContent = "Barkod okut";
@@ -139,12 +149,14 @@ async function gonder(){
 }
 function sirala(is) { koy("bekleyen", [...al("bekleyen", "[]"), is]); ciz(); gonder(); }
 
+$("adet").onkeydown = e => { if (e.key === "Enter") $("kaydet").click(); };
 $("kaydet").onclick = () => {
   const k = {islem: "ekle", id: Date.now() + "-" + Math.random().toString(36).slice(2), tarih: new Date().toISOString(),
-    personel: $("personel").value, barkod: $("barkod").value.trim(), adet: $("adet").value};
-  if (!k.personel || !k.barkod || k.adet === "") return mesaj("Kişi, barkod ve adet girin.");
-  if (uyar(k.barkod) && !confirm("Bu ürün bugün sayılmış. Ayrı bir kayıt daha eklensin mi? (Toplanır)")) return;
-  $("barkod").value = ""; $("adet").value = ""; goster();
+    personel: $("personel").value, ad: $("urun").value.trim(), adet: $("adet").value};
+  k.barkod = veri.urunler.find(u => u.ad === k.ad)?.barkod || okunan;
+  if (!k.personel || !k.ad || k.adet === "") return mesaj("Kişi, ürün ve adet girin.");
+  if (uyar(k.ad) && !confirm("Bu ürün bugün sayılmış. Ayrı bir kayıt daha eklensin mi? (Toplanır)")) return;
+  $("urun").value = ""; $("adet").value = ""; $("urunadi").textContent = ""; okunan = "";
   mesaj("Kaydedildi.");
   sirala(k);
 };
